@@ -48,7 +48,7 @@ async function buildSessionFileMap(
       } else if (entry.name.endsWith(".jsonl")) {
         // Filename format: rollout-2026-07-14T11-25-29-<uuid>.jsonl
         const match = entry.name.match(
-          /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i
+          /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i
         );
         if (match) map.set(match[1], fullPath);
       }
@@ -177,6 +177,8 @@ export async function collectCodexStats(): Promise<SessionStat[]> {
       usage,
       createdAt: createdAtMs,
       updatedAt: updatedAtMs,
+      machineId: "",
+      machineName: "",
     });
   }
 

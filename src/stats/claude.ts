@@ -163,6 +163,8 @@ export async function collectClaudeStats(): Promise<SessionStat[]> {
       usage: p.usage,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
+      machineId: "",
+      machineName: "",
     });
   }
 

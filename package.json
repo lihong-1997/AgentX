@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.110.4",
     "ink": "^7.1.0",
     "react": "^19.2.0",
     "react-devtools-core": "^7.0.1"

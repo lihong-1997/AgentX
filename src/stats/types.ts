@@ -22,12 +22,25 @@ export interface SessionStat {
   usage: TokenUsage;
   createdAt: number;
   updatedAt: number;
+  /** Stable UUID identifying the machine that produced this session. */
+  machineId: string;
+  /** Human-readable name of the machine (e.g. hostname). */
+  machineName: string;
 }
 
 export interface ToolStat {
   usage: TokenUsage;
   sessionCount: number;
   projectCount: number;
+}
+
+export interface MachineStat {
+  machineId: string;
+  machineName: string;
+  usage: TokenUsage;
+  sessionCount: number;
+  projectCount: number;
+  lastActive: number;
 }
 
 export interface ProjectStat {
@@ -41,6 +54,7 @@ export interface ProjectStat {
 
 export interface OverviewStat {
   byTool: Partial<Record<ToolName, ToolStat>>;
+  byMachine: MachineStat[];
   combined: TokenUsage;
   totalSessions: number;
   totalProjects: number;
