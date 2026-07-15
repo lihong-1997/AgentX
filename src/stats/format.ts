@@ -34,3 +34,70 @@ export function projectName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] || path;
 }
+
+/**
+ * Approximate the display width of a string in a monospace terminal.
+ * CJK ideographs, Hangul, kana, and full-width punctuation count as 2
+ * columns; everything else counts as 1.  Combining marks are ignored.
+ */
+export function displayWidth(s: string): number {
+  let w = 0;
+  for (const ch of s) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (
+      (code >= 0x1100 && code <= 0x115f) || // Hangul Jamo
+      (code >= 0x2e80 && code <= 0x303e) || // CJK radicals & punctuation
+      (code >= 0x3040 && code <= 0x33bf) || // Hiragana, Katakana, CJK
+      (code >= 0x3400 && code <= 0x4dbf) || // CJK Extension A
+      (code >= 0x4e00 && code <= 0xa4cf) || // CJK Unified Ideographs
+      (code >= 0xac00 && code <= 0xd7af) || // Hangul Syllables
+      (code >= 0xf900 && code <= 0xfaff) || // CJK Compatibility Ideographs
+      (code >= 0xfe30 && code <= 0xfe6f) || // CJK Compatibility Forms
+      (code >= 0xff00 && code <= 0xff60) || // Fullwidth Forms
+      (code >= 0xffe0 && code <= 0xffe6) || // Fullwidth Signs
+      (code >= 0x20000 && code <= 0x3fffd) // CJK Extension B-F
+    ) {
+      w += 2;
+    } else {
+      w += 1;
+    }
+  }
+  return w;
+}
+
+/** Truncate *s* so its display width does not exceed *maxW*, appending "..." if cut. */
+export function truncateWidth(s: string, maxW: number): string {
+  const chars = [...s];
+  // Cache each char's display width once so the rollback loop below does
+  // not recompute widths for already-measured characters.
+  const widths = chars.map(displayWidth);
+
+  let w = 0;
+  let i = 0;
+  for (; i < chars.length; i++) {
+    const cw = widths[i];
+    if (w + cw > maxW) break;
+    w += cw;
+  }
+  if (i < chars.length) {
+    // Reserve room for the ellipsis.
+    while (w > maxW - 1 && i > 0) {
+      i--;
+      w -= widths[i];
+    }
+    return i < chars.length ? chars.slice(0, i).join("") + "\u2026" : s;
+  }
+  return s;
+}
+
+/** Pad *s* with spaces to *maxW* display columns. */
+export function padWidth(
+  s: string,
+  maxW: number,
+  align: "left" | "right" = "right"
+): string {
+  const w = displayWidth(s);
+  const padLen = Math.max(0, maxW - w);
+  const spaces = " ".repeat(padLen);
+  return align === "left" ? s + spaces : spaces + s;
+}

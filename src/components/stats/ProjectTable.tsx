@@ -5,6 +5,9 @@ import { formatNumber, formatTokens, formatDate } from "../../stats/format";
 
 interface ProjectTableProps {
   projects: ProjectStat[];
+  cursor: number;
+  scrollOffset: number;
+  visibleCount: number;
 }
 
 /** Column widths - kept compact to fit 80-col terminals. */
@@ -22,8 +25,13 @@ function pad(s: string, width: number, align: "left" | "right" = "right"): strin
 
 const SEP_LEN = COL.name + 2 + COL.codex + 2 + COL.claude + 2 + COL.total;
 
-/** Per-project breakdown table. */
-export default function ProjectTable({ projects }: ProjectTableProps) {
+/** Per-project breakdown table with arrow-key selection. */
+export default function ProjectTable({
+  projects,
+  cursor,
+  scrollOffset,
+  visibleCount,
+}: ProjectTableProps) {
   if (projects.length === 0) {
     return (
       <Box borderStyle="round" borderColor="gray" paddingX={1} paddingY={1}>
@@ -32,10 +40,17 @@ export default function ProjectTable({ projects }: ProjectTableProps) {
     );
   }
 
-  const maxTotal = Math.max(
-    ...projects.map((p) => p.combined.totalTokens),
-    1
-  );
+  // Single pass over all projects to derive both the bar scale max and the
+  // footer grand total (js-combine-iterations).
+  let maxTotal = 1;
+  let grandTotal = 0;
+  for (const p of projects) {
+    const t = p.combined.totalTokens;
+    if (t > maxTotal) maxTotal = t;
+    grandTotal += t;
+  }
+
+  const visible = projects.slice(scrollOffset, scrollOffset + visibleCount);
 
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="gray" paddingX={1}>
@@ -57,7 +72,10 @@ export default function ProjectTable({ projects }: ProjectTableProps) {
       <Text dimColor>{"  " + "\u2500".repeat(SEP_LEN)}</Text>
 
       {/* Rows */}
-      {projects.map((p) => {
+      {visible.map((p, i) => {
+        const isSelected = scrollOffset + i === cursor;
+        const indicator = isSelected ? "\u276f" : " ";
+        const nameColor = isSelected ? "yellow" : "white";
         const codexTokens = p.byTool.codex?.usage.totalTokens || 0;
         const claudeTokens = p.byTool.claude?.usage.totalTokens || 0;
         const barLen = Math.round((p.combined.totalTokens / maxTotal) * 14);
@@ -68,10 +86,10 @@ export default function ProjectTable({ projects }: ProjectTableProps) {
 
         return (
           <Box key={p.projectPath} flexDirection="column">
-            {/* Main row: name + tokens + bar */}
+            {/* Main row: indicator + name + tokens + bar */}
             <Text>
-              <Text>{"  "}</Text>
-              <Text bold color="white">{pad(p.projectName, COL.name, "left")}</Text>
+              <Text color={nameColor}>{indicator + " "}</Text>
+              <Text bold color={nameColor}>{pad(p.projectName, COL.name, "left")}</Text>
               <Text>{"  "}</Text>
               <Text color={TOOL_COLORS.codex}>
                 {pad(codexTokens > 0 ? formatTokens(codexTokens) : "-", COL.codex)}
@@ -100,8 +118,17 @@ export default function ProjectTable({ projects }: ProjectTableProps) {
       <Box marginTop={1}>
         <Text dimColor>
           {`  ${projects.length} project${projects.length !== 1 ? "s" : ""}  |  Grand total: ${formatNumber(
-            projects.reduce((sum, p) => sum + p.combined.totalTokens, 0)
+            grandTotal
           )} tokens`}
+        </Text>
+      </Box>
+      <Box>
+        <Text dimColor>
+          {"  ["}
+          <Text bold>{"\u2191\u2193"}</Text>
+          {" select]  ["}
+          <Text bold>{"\u21b5"}</Text>
+          {" detail]"}
         </Text>
       </Box>
     </Box>
