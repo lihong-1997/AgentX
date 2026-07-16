@@ -52,12 +52,10 @@ if (command === "login") {
     console.error(`Sync failed: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
   }
-} else if (command === "stats") {
-  const { default: StatsView } = await import("./components/stats/StatsView");
-  const instance = render(<StatsView />);
-  await instance.waitUntilExit();
-  process.exit(0);
 } else {
+  // `agentx` (no subcommand) and `agentx stats` both launch the interactive
+  // dashboard: logo banner on top, token-stats function area below.  Any
+  // unrecognized argument also falls through to the dashboard.
   const instance = render(<App />);
   await instance.waitUntilExit();
   process.exit(0);

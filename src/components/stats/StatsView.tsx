@@ -6,6 +6,7 @@ import { fetchRemoteSessions } from "../../sync/fetch";
 import { mergeSessions } from "../../sync/merge";
 import { getSupabaseConfig, hasLocalSession } from "../../supabase/client";
 import { VERSION } from "../../version";
+import { LOGO } from "../../logo";
 import OverviewPanel from "./OverviewPanel";
 import ProjectTable from "./ProjectTable";
 import MachinePanel from "./MachinePanel";
@@ -25,6 +26,18 @@ const OVERVIEW_RESERVED_LINES = 30;
 const DETAIL_RESERVED_LINES = 14;
 /** Each list item (project or session) occupies 2 terminal rows. */
 const ROWS_PER_ITEM = 2;
+/** Width reserved for the "X" logo (5 cols) plus a 2-column gap. */
+const LOGO_COL_WIDTH = 7;
+/** Terminal width at/above which the logo sits beside the Overview panel. */
+const SIDE_BY_SIDE_THRESHOLD = 80;
+/** Vertical rows consumed by the logo banner when stacked (5 art + 1 gap). */
+const LOGO_BANNER_LINES = 6;
+/** Centered logo banner; hoisted so it isn't recreated on every render. */
+const LOGO_BANNER = (
+  <Box flexDirection="column" alignItems="center" marginBottom={1}>
+    <Text color="magenta" bold>{LOGO}</Text>
+  </Box>
+);
 
 export default function StatsView() {
   const [state, setState] = useState<StatsState | null>(null);
@@ -39,7 +52,15 @@ export default function StatsView() {
   const [detailProjectPath, setDetailProjectPath] = useState<string | null>(null);
   const [sessionScroll, setSessionScroll] = useState(0);
   const { exit } = useApp();
-  const { rows: termRows } = useTerminalSize();
+  const { rows: termRows, columns: termCols } = useTerminalSize();
+  // The logo sits beside the Overview panel on wide terminals; on narrow
+  // ones it becomes a stacked banner that consumes extra vertical rows.
+  const sideBySide = termCols >= SIDE_BY_SIDE_THRESHOLD;
+  const logoBannerLines = sideBySide ? 0 : LOGO_BANNER_LINES;
+  const overviewRows = Math.max(0, termRows - logoBannerLines);
+  // Width for the Overview panel when sharing a row with the logo. The outer
+  // column already has paddingX=1 on each side, hence the -2.
+  const overviewWidth = Math.max(20, termCols - 2 - LOGO_COL_WIDTH);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -105,7 +126,7 @@ export default function StatsView() {
   const projects = state?.stats.projects ?? [];
   const projectVisibleCount = Math.max(
     3,
-    Math.floor((termRows - OVERVIEW_RESERVED_LINES) / ROWS_PER_ITEM)
+    Math.floor((overviewRows - OVERVIEW_RESERVED_LINES) / ROWS_PER_ITEM)
   );
   const projectNav = useListNavigation(projects.length, projectVisibleCount);
 
@@ -187,10 +208,8 @@ export default function StatsView() {
   // ── Render: loading ─────────────────────────────────────────────────
   if (loading) {
     return (
-      <Box flexDirection="column" padding={1}>
-        <Text color="cyan" bold>
-          AgentX Token Stats v{VERSION}
-        </Text>
+      <Box flexDirection="column" paddingX={1}>
+        {LOGO_BANNER}
         <Text dimColor>Collecting token usage data...</Text>
       </Box>
     );
@@ -199,10 +218,11 @@ export default function StatsView() {
   // ── Render: error ───────────────────────────────────────────────────
   if (error) {
     return (
-      <Box flexDirection="column" padding={1}>
-        <Text color="red" bold>
-          Error: {error}
-        </Text>
+      <Box flexDirection="column" paddingX={1}>
+        {LOGO_BANNER}
+        <Box marginBottom={1}>
+          <Text color="red" bold>Error: {error}</Text>
+        </Box>
         <Text dimColor>Press [r] to retry, [q] to quit.</Text>
       </Box>
     );
@@ -211,13 +231,11 @@ export default function StatsView() {
   // ── Render: empty ───────────────────────────────────────────────────
   if (!state || state.stats.totalSessions === 0) {
     return (
-      <Box flexDirection="column" padding={1}>
-        <Text color="cyan" bold>
-          AgentX Token Stats v{VERSION}
-        </Text>
-        <Text dimColor italic>
-          No token usage data found.
-        </Text>
+      <Box flexDirection="column" paddingX={1}>
+        {LOGO_BANNER}
+        <Box marginBottom={1}>
+          <Text dimColor italic>No token usage data found.</Text>
+        </Box>
         <Text dimColor>
           Make sure Codex ({"~/.codex"}) or Claude Code ({"~/.claude"}) is
           installed and has been used.
@@ -265,15 +283,35 @@ export default function StatsView() {
 
   return (
     <Box flexDirection="column" paddingX={1} paddingY={0}>
-      {/* Header */}
+      {/* Logo banner + tool overview at the top (side by side when wide) */}
+      {sideBySide ? (
+        <Box flexDirection="row" marginBottom={1}>
+          <Box
+            width={LOGO_COL_WIDTH}
+            flexDirection="column"
+            justifyContent="center"
+          >
+            <Text color="magenta" bold>
+              {LOGO}
+            </Text>
+          </Box>
+          <Box width={overviewWidth} flexDirection="column">
+            <OverviewPanel stats={stats} width={overviewWidth} />
+          </Box>
+        </Box>
+      ) : (
+        <Box flexDirection="column" marginBottom={1}>
+          {LOGO_BANNER}
+          <OverviewPanel stats={stats} />
+        </Box>
+      )}
+
+      {/* Header: mode + version */}
       <Box justifyContent="space-between" marginBottom={1}>
         <Text color="cyan" bold>
-          {"\u25c8 AgentX Token Stats"}
+          {modeLabel}
         </Text>
-        <Text dimColor>
-          {modeLabel} {" \u00b7 v"}
-          {VERSION}
-        </Text>
+        <Text dimColor>{"v" + VERSION}</Text>
       </Box>
 
       {warning ? (
@@ -284,11 +322,6 @@ export default function StatsView() {
 
       {/* Per-machine overview */}
       <MachinePanel machines={stats.byMachine} />
-
-      <Box height={1} />
-
-      {/* Tool overview */}
-      <OverviewPanel stats={stats} />
 
       <Box height={1} />
 
