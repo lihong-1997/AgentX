@@ -1,12 +1,12 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Box, Text, useApp, useInput } from "ink";
 import type { OverviewStat, SessionStat } from "../../stats/types";
 import { collectLocalStats, aggregateSessions } from "../../stats/aggregator";
+import { displayWidth } from "../../stats/format";
 import { fetchRemoteSessions } from "../../sync/fetch";
 import { mergeSessions } from "../../sync/merge";
 import { getSupabaseConfig, hasLocalSession } from "../../supabase/client";
-import { VERSION } from "../../version";
-import { LOGO } from "../../logo";
+import DashboardHeader from "./DashboardHeader";
 import OverviewPanel from "./OverviewPanel";
 import ProjectTable from "./ProjectTable";
 import MachinePanel from "./MachinePanel";
@@ -20,64 +20,37 @@ interface StatsState {
   warning: string | null;
 }
 
-/** Estimated non-project lines in overview mode (header, panels, footer). */
-const OVERVIEW_RESERVED_LINES = 30;
-/** Estimated non-session lines in detail mode (header, table chrome, footer). */
-const DETAIL_RESERVED_LINES = 14;
-/** Each list item (project or session) occupies 2 terminal rows. */
-const ROWS_PER_ITEM = 2;
-/** Width reserved for the "X" logo (5 cols) plus a 2-column gap. */
-const LOGO_COL_WIDTH = 7;
-/** Terminal width at/above which the logo sits beside the Overview panel. */
-const SIDE_BY_SIDE_THRESHOLD = 80;
-/** Vertical rows consumed by the logo banner when stacked (5 art + 1 gap). */
-const LOGO_BANNER_LINES = 6;
-/** Centered logo banner; hoisted so it isn't recreated on every render. */
-const LOGO_BANNER = (
-  <Box flexDirection="column" alignItems="center" marginBottom={1}>
-    <Text color="magenta" bold>{LOGO}</Text>
-  </Box>
-);
+const WIDE_LAYOUT_THRESHOLD = 110;
+const MAX_VISIBLE_MACHINES = 3;
+/** Header, overview, project table chrome, spacing, and global footer. */
+const BASE_OVERVIEW_RESERVED_LINES = 15;
+/** Header, project context, table chrome, selected detail, and footer. */
+const DETAIL_RESERVED_LINES = 13;
 
 export default function StatsView() {
   const [state, setState] = useState<StatsState | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // Login state can't change within the component lifecycle (login/logout
-  // happens via CLI), so compute it once instead of doing file I/O per render.
   const [canLogin] = useState(
     () => !!getSupabaseConfig() && !hasLocalSession()
   );
   const [view, setView] = useState<"overview" | "detail">("overview");
   const [detailProjectPath, setDetailProjectPath] = useState<string | null>(null);
-  const [sessionScroll, setSessionScroll] = useState(0);
   const { exit } = useApp();
-  const { rows: termRows, columns: termCols } = useTerminalSize();
-  // The logo sits beside the Overview panel on wide terminals; on narrow
-  // ones it becomes a stacked banner that consumes extra vertical rows.
-  const sideBySide = termCols >= SIDE_BY_SIDE_THRESHOLD;
-  const logoBannerLines = sideBySide ? 0 : LOGO_BANNER_LINES;
-  const overviewRows = Math.max(0, termRows - logoBannerLines);
-  // Width for the Overview panel when sharing a row with the logo. The outer
-  // column already has paddingX=1 on each side, hence the -2.
-  const overviewWidth = Math.max(20, termCols - 2 - LOGO_COL_WIDTH);
+  const { rows: terminalRows, columns: terminalColumns } = useTerminalSize();
+  const contentWidth = Math.max(32, terminalColumns - 2);
+  const useWideLayout = contentWidth >= WIDE_LAYOUT_THRESHOLD - 2;
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      // Decide cloud usage up front (cheap sync checks), then start the
-      // independent local-disk and network fetches concurrently and await
-      // them together (async-parallel / async-cheap-condition-before-await).
       const useCloud = getSupabaseConfig() && hasLocalSession();
-
       const localPromise = collectLocalStats();
-      // Remote errors are non-fatal (downgrade to local-only); capture them
-      // as a settled result so they never become an unhandled rejection.
       const remotePromise = useCloud
         ? fetchRemoteSessions().then(
-            (r) => ({ ok: true as const, value: r }),
-            (e) => ({ ok: false as const, error: e })
+            (result) => ({ ok: true as const, value: result }),
+            (remoteError) => ({ ok: false as const, error: remoteError })
           )
         : Promise.resolve(null);
 
@@ -104,15 +77,18 @@ export default function StatsView() {
       }
 
       const merged = mergeSessions(local, remote);
-      const stats = aggregateSessions(merged);
       setState({
-        stats,
+        stats: aggregateSessions(merged),
         sessions: merged,
         mode,
         warning,
       });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch (collectionError) {
+      setError(
+        collectionError instanceof Error
+          ? collectionError.message
+          : String(collectionError)
+      );
     } finally {
       setLoading(false);
     }
@@ -122,51 +98,60 @@ export default function StatsView() {
     refresh();
   }, [refresh]);
 
-  // ── Navigation state (hooks must run before any early return) ───────
   const projects = state?.stats.projects ?? [];
-  const projectVisibleCount = Math.max(
-    3,
-    Math.floor((overviewRows - OVERVIEW_RESERVED_LINES) / ROWS_PER_ITEM)
+  const machineCount = state?.stats.byMachine.length ?? 0;
+  const visibleMachineCount = Math.min(
+    machineCount,
+    MAX_VISIBLE_MACHINES
   );
-  const projectNav = useListNavigation(projects.length, projectVisibleCount);
+  const machineSectionLines =
+    !useWideLayout && visibleMachineCount > 0 ? visibleMachineCount + 4 : 0;
+  const warningLines = state?.warning
+    ? 1 +
+      Math.max(
+        1,
+        Math.ceil((displayWidth(state.warning) + 2) / contentWidth)
+      )
+    : 0;
+  const projectVisibleCount = Math.max(
+    1,
+    terminalRows -
+      BASE_OVERVIEW_RESERVED_LINES -
+      machineSectionLines -
+      warningLines
+  );
+  const projectNavigation = useListNavigation(
+    projects.length,
+    projectVisibleCount
+  );
 
   const detailSessions = useMemo(() => {
     if (!state || !detailProjectPath) return [];
     return state.sessions
-      .filter((s) => s.projectPath === detailProjectPath)
+      .filter((session) => session.projectPath === detailProjectPath)
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [state, detailProjectPath]);
-
   const sessionVisibleCount = Math.max(
-    3,
-    Math.floor((termRows - DETAIL_RESERVED_LINES) / ROWS_PER_ITEM)
+    1,
+    terminalRows - DETAIL_RESERVED_LINES
   );
-  const maxSessionScroll = Math.max(
-    0,
-    detailSessions.length - sessionVisibleCount
+  const sessionNavigation = useListNavigation(
+    detailSessions.length,
+    sessionVisibleCount
   );
 
-  // Clamp session scroll when data or terminal size changes. Adjust during
-  // render (using a stored previous value) instead of in an effect, to
-  // avoid an extra render cycle (rerender-derived-state-no-effect).
-  const [prevMaxSessionScroll, setPrevMaxSessionScroll] =
-    useState(maxSessionScroll);
-  if (maxSessionScroll !== prevMaxSessionScroll) {
-    setPrevMaxSessionScroll(maxSessionScroll);
-    setSessionScroll((s) => Math.min(s, maxSessionScroll));
-  }
-
-  // Auto-return to overview if the selected project disappears (e.g. after
-  // a refresh that removed it).
   useEffect(() => {
     if (view !== "detail" || !state || !detailProjectPath) return;
-    if (!state.stats.projects.some((p) => p.projectPath === detailProjectPath)) {
+    if (
+      !state.stats.projects.some(
+        (project) => project.projectPath === detailProjectPath
+      )
+    ) {
       setView("overview");
       setDetailProjectPath(null);
     }
   }, [view, state, detailProjectPath]);
 
-  // ── Input handling (single useInput, dispatches by view) ────────────
   useInput((input: string, key) => {
     if (view === "overview") {
       if (input === "q" || input === "\u0003") {
@@ -174,89 +159,136 @@ export default function StatsView() {
       } else if (input === "r") {
         refresh();
       } else if (key.upArrow) {
-        projectNav.move(-1);
+        projectNavigation.move(-1);
       } else if (key.downArrow) {
-        projectNav.move(1);
+        projectNavigation.move(1);
+      } else if (key.pageUp) {
+        projectNavigation.move(-projectVisibleCount);
+      } else if (key.pageDown) {
+        projectNavigation.move(projectVisibleCount);
       } else if (key.return) {
-        const p = projects[projectNav.cursor];
-        if (p) {
-          setDetailProjectPath(p.projectPath);
-          setSessionScroll(0);
+        const project = projects[projectNavigation.cursor];
+        if (project) {
+          setDetailProjectPath(project.projectPath);
+          sessionNavigation.reset();
           setView("detail");
         }
       }
-    } else {
-      // detail view
-      if (input === "q" || input === "\u0003") {
-        exit();
-      } else if (key.escape || key.backspace || key.delete) {
-        setView("overview");
-      } else if (key.upArrow) {
-        setSessionScroll((s) => Math.max(0, s - 1));
-      } else if (key.downArrow) {
-        setSessionScroll((s) => Math.min(maxSessionScroll, s + 1));
-      } else if (key.pageUp) {
-        setSessionScroll((s) => Math.max(0, s - sessionVisibleCount));
-      } else if (key.pageDown) {
-        setSessionScroll((s) =>
-          Math.min(maxSessionScroll, s + sessionVisibleCount)
-        );
-      }
+      return;
+    }
+
+    if (input === "q" || input === "\u0003") {
+      exit();
+    } else if (input === "r") {
+      refresh();
+    } else if (key.escape || key.backspace || key.delete) {
+      setView("overview");
+    } else if (key.upArrow) {
+      sessionNavigation.move(-1);
+    } else if (key.downArrow) {
+      sessionNavigation.move(1);
+    } else if (key.pageUp) {
+      sessionNavigation.move(-sessionVisibleCount);
+    } else if (key.pageDown) {
+      sessionNavigation.move(sessionVisibleCount);
     }
   });
 
-  // ── Render: loading ─────────────────────────────────────────────────
   if (loading) {
     return (
       <Box flexDirection="column" paddingX={1}>
-        {LOGO_BANNER}
-        <Text dimColor>Collecting token usage data...</Text>
+        <DashboardHeader
+          section="USAGE DASHBOARD"
+          width={contentWidth}
+          status="SCANNING"
+        />
+        <Box
+          width={contentWidth}
+          borderStyle="round"
+          borderColor="cyan"
+          paddingX={1}
+          paddingY={1}
+          marginTop={1}
+        >
+          <Text>
+            <Text color="cyan" bold>{"◌ "}</Text>
+            <Text>Collecting Codex and Claude usage data…</Text>
+          </Text>
+        </Box>
       </Box>
     );
   }
 
-  // ── Render: error ───────────────────────────────────────────────────
   if (error) {
     return (
       <Box flexDirection="column" paddingX={1}>
-        {LOGO_BANNER}
-        <Box marginBottom={1}>
-          <Text color="red" bold>Error: {error}</Text>
+        <DashboardHeader
+          section="USAGE DASHBOARD"
+          width={contentWidth}
+          status="COLLECTOR ERROR"
+          statusColor="yellow"
+        />
+        <Box
+          width={contentWidth}
+          flexDirection="column"
+          borderStyle="round"
+          borderColor="red"
+          paddingX={1}
+          paddingY={1}
+          marginTop={1}
+        >
+          <Text color="red" bold>{"Unable to collect usage data"}</Text>
+          <Text dimColor>{error}</Text>
+          <Box marginTop={1}>
+            <Text dimColor>{"r retry   q quit"}</Text>
+          </Box>
         </Box>
-        <Text dimColor>Press [r] to retry, [q] to quit.</Text>
       </Box>
     );
   }
 
-  // ── Render: empty ───────────────────────────────────────────────────
   if (!state || state.stats.totalSessions === 0) {
     return (
       <Box flexDirection="column" paddingX={1}>
-        {LOGO_BANNER}
-        <Box marginBottom={1}>
-          <Text dimColor italic>No token usage data found.</Text>
-        </Box>
-        <Text dimColor>
-          Make sure Codex ({"~/.codex"}) or Claude Code ({"~/.claude"}) is
-          installed and has been used.
-        </Text>
-        {state?.mode === "local" && canLogin ? (
+        <DashboardHeader
+          section="USAGE DASHBOARD"
+          width={contentWidth}
+          status="NO DATA"
+          statusColor="yellow"
+        />
+        <Box
+          width={contentWidth}
+          flexDirection="column"
+          borderStyle="round"
+          borderColor="gray"
+          paddingX={1}
+          paddingY={1}
+          marginTop={1}
+        >
+          <Text color="yellow" bold>{"No usage data found"}</Text>
           <Text dimColor>
-            {"\n"}Tip: run {"agentx login"} then {"agentx sync"} to aggregate
-            usage across your machines.
+            Make sure Codex (~/.codex) or Claude Code (~/.claude) has been used
+            on this machine.
           </Text>
-        ) : null}
-        <Box marginTop={1}>
-          <Text dimColor>Press [q] to quit.</Text>
+          {state?.mode === "local" && canLogin ? (
+            <Box marginTop={1}>
+              <Text dimColor>
+                Tip: run <Text bold>agentx login</Text> and then{" "}
+                <Text bold>agentx sync</Text> to combine multiple machines.
+              </Text>
+            </Box>
+          ) : null}
+          <Box marginTop={1}>
+            <Text dimColor>{"r refresh   q quit"}</Text>
+          </Box>
         </Box>
       </Box>
     );
   }
 
-  // ── Render: detail view (full-screen session breakdown) ─────────────
   if (view === "detail" && detailProjectPath) {
     const project = state.stats.projects.find(
-      (p) => p.projectPath === detailProjectPath
+      (candidate) => candidate.projectPath === detailProjectPath
     );
     if (project) {
       return (
@@ -264,84 +296,107 @@ export default function StatsView() {
           sessions={detailSessions}
           projectName={project.projectName}
           projectPath={detailProjectPath}
-          scrollOffset={sessionScroll}
+          cursor={sessionNavigation.cursor}
+          scrollOffset={sessionNavigation.scrollTop}
           visibleCount={sessionVisibleCount}
           machineCount={state.stats.byMachine.length}
+          width={contentWidth}
         />
       );
     }
-    // Project not found — fall through to overview (effect resets view).
   }
 
-  // ── Render: overview ────────────────────────────────────────────────
   const { stats, mode, warning } = state;
-  const machineCount = stats.byMachine.length;
-  const modeLabel =
+  const status =
     mode === "cloud"
-      ? `cloud \u00b7 ${machineCount} machine${machineCount !== 1 ? "s" : ""}`
-      : "local only";
+      ? `CLOUD · ${machineCount} MACHINE${machineCount === 1 ? "" : "S"}`
+      : "LOCAL DATA";
+  const machinePanelWidth = Math.min(
+    40,
+    Math.max(32, Math.floor(contentWidth * 0.32))
+  );
+  const projectPanelWidth = contentWidth - machinePanelWidth - 1;
 
   return (
     <Box flexDirection="column" paddingX={1} paddingY={0}>
-      {/* Logo banner + tool overview at the top (side by side when wide) */}
-      {sideBySide ? (
-        <Box flexDirection="row" marginBottom={1}>
-          <Box
-            width={LOGO_COL_WIDTH}
-            flexDirection="column"
-            justifyContent="center"
-          >
-            <Text color="magenta" bold>
-              {LOGO}
-            </Text>
-          </Box>
-          <Box width={overviewWidth} flexDirection="column">
-            <OverviewPanel stats={stats} width={overviewWidth} />
-          </Box>
-        </Box>
-      ) : (
-        <Box flexDirection="column" marginBottom={1}>
-          {LOGO_BANNER}
-          <OverviewPanel stats={stats} />
-        </Box>
-      )}
+      <DashboardHeader
+        section="USAGE DASHBOARD"
+        width={contentWidth}
+        status={status}
+        statusColor={mode === "cloud" ? "green" : "cyan"}
+      />
 
-      {/* Header: mode + version */}
-      <Box justifyContent="space-between" marginBottom={1}>
-        <Text color="cyan" bold>
-          {modeLabel}
-        </Text>
-        <Text dimColor>{"v" + VERSION}</Text>
+      <Box marginTop={1}>
+        <OverviewPanel stats={stats} width={contentWidth} />
       </Box>
 
       {warning ? (
-        <Box marginBottom={1}>
-          <Text color="yellow">{warning}</Text>
+        <Box width={contentWidth} marginTop={1}>
+          <Text color="yellow">{`! ${warning}`}</Text>
         </Box>
       ) : null}
 
-      {/* Per-machine overview */}
-      <MachinePanel machines={stats.byMachine} />
+      {useWideLayout ? (
+        <Box
+          width={contentWidth}
+          flexDirection="row"
+          alignItems="flex-start"
+          marginTop={1}
+        >
+          <ProjectTable
+            projects={stats.projects}
+            cursor={projectNavigation.cursor}
+            scrollOffset={projectNavigation.scrollTop}
+            visibleCount={projectVisibleCount}
+            width={projectPanelWidth}
+          />
+          <Box width={1} />
+          <MachinePanel
+            machines={stats.byMachine}
+            width={machinePanelWidth}
+            maxVisible={MAX_VISIBLE_MACHINES}
+          />
+        </Box>
+      ) : (
+        <>
+          <Box marginTop={1}>
+            <MachinePanel
+              machines={stats.byMachine}
+              width={contentWidth}
+              maxVisible={MAX_VISIBLE_MACHINES}
+            />
+          </Box>
+          <Box marginTop={1}>
+            <ProjectTable
+              projects={stats.projects}
+              cursor={projectNavigation.cursor}
+              scrollOffset={projectNavigation.scrollTop}
+              visibleCount={projectVisibleCount}
+              width={contentWidth}
+            />
+          </Box>
+        </>
+      )}
 
-      <Box height={1} />
-
-      {/* Project table */}
-      <ProjectTable
-        projects={stats.projects}
-        cursor={projectNav.cursor}
-        scrollOffset={projectNav.scrollTop}
-        visibleCount={projectVisibleCount}
-      />
-
-      {/* Footer */}
-      <Box marginTop={1}>
-        <Text dimColor>
-          {"  ["}
-          <Text bold>r</Text>
-          {"efresh]  ["}
-          <Text bold>q</Text>
-          {"uit]"}
-        </Text>
+      <Box width={contentWidth} justifyContent="space-between" marginTop={1}>
+        {contentWidth >= 54 ? (
+          <>
+            <Text dimColor>
+              <Text bold>{"↑↓"}</Text>
+              {" navigate   "}
+              <Text bold>{"↵"}</Text>
+              {" open"}
+            </Text>
+            <Text dimColor>
+              <Text bold>{"r"}</Text>
+              {" refresh   "}
+              <Text bold>{"q"}</Text>
+              {" quit"}
+            </Text>
+          </>
+        ) : (
+          <Text dimColor>{"↑↓ move   ↵ open   r refresh   q quit"}</Text>
+        )}
       </Box>
     </Box>
   );

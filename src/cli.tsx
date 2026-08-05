@@ -53,9 +53,8 @@ if (command === "login") {
     process.exit(1);
   }
 } else {
-  // `agentx` (no subcommand) and `agentx stats` both launch the interactive
-  // dashboard: logo banner on top, token-stats function area below.  Any
-  // unrecognized argument also falls through to the dashboard.
+  // `agentx` (no subcommand) and `agentx stats` both launch the responsive
+  // usage dashboard. Any unrecognized argument also falls through to it.
   const instance = render(<App />);
   await instance.waitUntilExit();
   process.exit(0);

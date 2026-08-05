@@ -5,67 +5,78 @@ import { formatTokens } from "../../stats/format";
 
 interface OverviewPanelProps {
   stats: OverviewStat;
-  /**
-   * Outer panel width (border + padding included).  When set, the bar scales
-   * to fit so the panel can share a row with the logo banner on wide
-   * terminals.
-   */
-  width?: number;
+  width: number;
 }
 
-/**
- * Compact top-level summary: a single total bar split into per-tool colored
- * segments (proportional to usage), with a one-line breakdown underneath.
- * The exact grand total is shown in the By Project footer.
- */
+/** Responsive headline metrics and tool usage split. */
 export default function OverviewPanel({ stats, width }: OverviewPanelProps) {
   const total = stats.combined.totalTokens;
-  const codexTok = stats.byTool.codex?.usage.totalTokens ?? 0;
-  const claudeTok = stats.byTool.claude?.usage.totalTokens ?? 0;
+  const codexTokens = stats.byTool.codex?.usage.totalTokens ?? 0;
+  const claudeTokens = stats.byTool.claude?.usage.totalTokens ?? 0;
+  const innerWidth = Math.max(20, width - 4);
+  const showSessions = innerWidth >= 36;
+  const showProjects = innerWidth >= 42;
+  const showMachines = innerWidth >= 58;
+  const useCompactLegend = innerWidth < 41;
+  const barWidth = useCompactLegend
+    ? Math.max(4, innerWidth - 20)
+    : Math.max(8, Math.min(48, innerWidth - 33));
 
-  // Inner content width = outer width minus border (2) and padding (2).
-  // Bar overhead: label(8) + space(1) + value(8).
-  const inner = width ? Math.max(24, width - 4) : null;
-  const barWidth = inner ? Math.max(10, inner - 17) : 24;
-
-  // Split the bar into per-tool colored segments (proportional to usage).
-  const codexSeg = total > 0 ? Math.round((codexTok / total) * barWidth) : 0;
-  const claudeSeg = Math.max(0, barWidth - codexSeg);
+  let codexSegment =
+    total > 0 ? Math.round((codexTokens / total) * barWidth) : 0;
+  if (codexTokens > 0 && claudeTokens > 0) {
+    codexSegment = Math.max(1, Math.min(barWidth - 1, codexSegment));
+  }
+  const claudeSegment = Math.max(0, barWidth - codexSegment);
 
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor="gray" paddingX={1}>
-      <Box marginBottom={1}>
-        <Text bold color="yellow">
-          {" Overview "}
+    <Box
+      width={width}
+      flexDirection="column"
+      borderStyle="round"
+      borderColor="gray"
+      paddingX={1}
+    >
+      <Box justifyContent="space-between">
+        <Text color="yellow" bold>{"OVERVIEW"}</Text>
+        <Text>
+          <Text dimColor>{"TOKENS "}</Text>
+          <Text bold>{formatTokens(total)}</Text>
         </Text>
+        {showSessions ? (
+          <Text>
+            <Text dimColor>{"SESSIONS "}</Text>
+            <Text bold>{stats.totalSessions}</Text>
+          </Text>
+        ) : null}
+        {showProjects ? (
+          <Text>
+            <Text dimColor>{"PROJECTS "}</Text>
+            <Text bold>{stats.totalProjects}</Text>
+          </Text>
+        ) : null}
+        {showMachines ? (
+          <Text>
+            <Text dimColor>{"MACHINES "}</Text>
+            <Text bold>{stats.byMachine.length}</Text>
+          </Text>
+        ) : null}
       </Box>
 
-      {/* Single total bar, segmented by tool color */}
       <Text>
-        <Text bold color="white">
-          {"total".padEnd(8)}
+        <Text color={TOOL_COLORS.codex}>{"█".repeat(codexSegment)}</Text>
+        <Text color={TOOL_COLORS.claude}>{"█".repeat(claudeSegment)}</Text>
+        <Text>{"  "}</Text>
+        <Text color={TOOL_COLORS.codex} bold>
+          {useCompactLegend ? "● " : "● CODEX "}
         </Text>
-        <Text color={TOOL_COLORS.codex}>{"\u2588".repeat(codexSeg)}</Text>
-        <Text color={TOOL_COLORS.claude}>{"\u2588".repeat(claudeSeg)}</Text>
-        <Text> </Text>
-        <Text bold>{formatTokens(total).padStart(8)}</Text>
+        <Text>{formatTokens(codexTokens).padStart(6)}</Text>
+        <Text>{"  "}</Text>
+        <Text color={TOOL_COLORS.claude} bold>
+          {useCompactLegend ? "● " : "● CLAUDE "}
+        </Text>
+        <Text>{formatTokens(claudeTokens).padStart(6)}</Text>
       </Text>
-
-      {/* One-line per-tool usage */}
-      <Box marginTop={1}>
-        <Text color={TOOL_COLORS.codex}>{`  codex ${formatTokens(codexTok)}`}</Text>
-        <Text dimColor>{"  \u00b7  "}</Text>
-        <Text color={TOOL_COLORS.claude}>{`claude ${formatTokens(claudeTok)}`}</Text>
-      </Box>
-
-      <Box marginTop={1}>
-        <Text dimColor>
-          {`  Sessions: `}
-          <Text bold>{stats.totalSessions}</Text>
-          {`   Projects: `}
-          <Text bold>{stats.totalProjects}</Text>
-        </Text>
-      </Box>
     </Box>
   );
 }
